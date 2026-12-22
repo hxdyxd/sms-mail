@@ -1,0 +1,5 @@
+#!/bin/sh
+# Called by mu300-sms when a received message lands in the pool.
+# SMS_FROM, SMS_DATE, SMS_TEXT and SMS_ID are in the environment.
+# Only enqueue here: the background worker confirms SMTP delivery.
+exec /usr/share/sms-mail/sms-forward.sh hook

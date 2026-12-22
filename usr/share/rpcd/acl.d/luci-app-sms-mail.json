@@ -1,0 +1,21 @@
+{
+	"luci-app-sms-mail": {
+		"description": "SMS to email forwarding status and settings",
+		"read": {
+			"ubus": {
+				"file": [ "exec" ]
+			},
+			"file": {
+				"/usr/share/sms-mail/sms-mail-ctl.sh": [ "exec" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"file": [ "exec" ]
+			},
+			"file": {
+				"/usr/share/sms-mail/sms-mail-ctl.sh": [ "exec" ]
+			}
+		}
+	}
+}

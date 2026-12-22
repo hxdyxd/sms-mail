@@ -1,0 +1,14 @@
+# Generated at runtime by /usr/share/sms-mail/apply-opendkim.sh
+# from /etc/sms-mail.conf. Do not put a real domain here.
+Syslog			yes
+UMask			007
+Mode			s
+Canonicalization	relaxed/simple
+Domain			example.com
+Selector		sms
+KeyFile			/etc/opendkim/sms.private
+Socket			inet:8891@127.0.0.1
+UserID			opendkim:opendkim
+PidFile			/var/run/opendkim/opendkim.pid
+OversignHeaders		From
+RequireSafeKeys		no

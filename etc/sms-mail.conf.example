@@ -1,0 +1,13 @@
+# Copy to /etc/sms-mail.conf and fill in local values.
+enabled=1
+from=
+to=
+bind_iface=
+bind_dev=
+bind_cidr=
+dkim_domain=
+dkim_selector=sms
+dkim_key=/etc/opendkim/sms.private
+pool=/etc/mu300/sms-pool
+retry_interval=60
+retry_max=8

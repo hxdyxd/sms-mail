@@ -1,0 +1,13 @@
+{
+	"admin/modem/sms-mail": {
+		"title": "短信邮件转发",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "sms-mail/status"
+		},
+		"depends": {
+			"acl": [ "luci-app-sms-mail" ]
+		}
+	}
+}
