@@ -53,14 +53,159 @@ msg_body() {
 	awk 'BEGIN{p=0} p{print} $0==""{p=1}' "$1"
 }
 
+utf8_len() {
+	printf '%s' "$1" | tr -d '\200-\277' | wc -c | tr -d ' '
+}
+
 sms_title() {
 	text=$1
-	title=$(printf '%s\n' "$text" | sed -n 's/.*【\([^】]*\)】.*/\1/p' | head -n1)
-	if [ -n "$title" ]; then
-		echo "$title"
-		return
+	sig=$(printf '%s\n' "$text" | sed -n 's/.*【\([^】]*\)】.*/\1/p' | head -n1)
+	[ -n "$sig" ] || return 0
+	len=$(utf8_len "$sig")
+	if [ "$len" -ge 1 ] && [ "$len" -le 10 ]; then
+		echo "$sig"
 	fi
-	printf '%s\n' "$text" | awk 'NF{ print; exit }'
+}
+
+html_escape() {
+	printf '%s' "$1" | awk '
+		BEGIN { ORS="" }
+		{
+			gsub(/&/, "\\&amp;")
+			gsub(/</, "\\&lt;")
+			gsub(/>/, "\\&gt;")
+			gsub(/"/, "\\&quot;")
+			if (NR > 1) printf "<br>"
+			printf "%s", $0
+		}
+	'
+}
+
+phone_tail() {
+	digits=$(printf '%s' "$1" | tr -cd '0-9')
+	[ -n "$digits" ] || { echo "未知"; return; }
+	printf '%s' "$digits" | awk '{ if (length($0) >= 4) print substr($0, length($0)-3); else print $0 }'
+}
+
+extract_otp() {
+	printf '%s\n' "$1" | awk '
+		{
+			if (match($0, "验证码")) {
+				rest=substr($0, RSTART)
+				if (match(rest, "[0-9][0-9][0-9][0-9][0-9]?[0-9]?[0-9]?[0-9]?")) {
+					print substr(rest, RSTART, RLENGTH)
+					exit
+				}
+			}
+		}
+	'
+}
+
+beijing_from_unix() {
+	ts=$1
+	[ -n "$ts" ] || { echo "未知"; return; }
+	TZ=CST-8 date -d "@$ts" '+%Y-%m-%d %H:%M:%S' 2>/dev/null && return
+	TZ=CST-8 date -D %s -d "$ts" '+%Y-%m-%d %H:%M:%S' 2>/dev/null && return
+	echo "$ts"
+}
+
+sim_label() {
+	slot=$1
+	case $slot in
+		''|*[!0-9]*) echo "SIM ?" ;;
+		*) echo "SIM $((slot + 1))" ;;
+	esac
+}
+
+build_subject() {
+	title=$1
+	from_num=$2
+	to_num=$3
+	otp=$4
+	tail=$(phone_tail "$to_num")
+	if [ -n "$otp" ]; then
+		subject="[验证码 ${otp}]"
+	else
+		subject="[短信]"
+	fi
+	if [ -n "$title" ]; then
+		subject="$subject 【${title}】"
+	elif [ -n "$from_num" ]; then
+		subject="$subject ${from_num}"
+	fi
+	subject="$subject → 尾号${tail}"
+	echo "$subject"
+}
+
+emit_mail() {
+	from_addr=$1
+	to_addr=$2
+	msgid=$3
+	subject=$4
+	text=$5
+	otp=$6
+	from_num=$7
+	to_num=$8
+	recv_human=$9
+	device=${10}
+	slot=${11}
+	id=${12}
+	boundary="smsmail.$$.$id"
+	plain_otp=""
+	[ -n "$otp" ] && plain_otp="验证码: $otp
+"
+
+	{
+		printf 'From: %s <%s>\n' "$(rfc2047 "短信转发")" "$from_addr"
+		printf 'To: %s\n' "$to_addr"
+		printf 'Subject: %s\n' "$(rfc2047 "$subject")"
+		printf 'Date: %s\n' "$(date -R 2>/dev/null || date '+%a, %d %b %Y %H:%M:%S %z')"
+		printf 'Message-ID: <%s>\n' "$msgid"
+		printf 'MIME-Version: 1.0\n'
+		printf 'Content-Type: multipart/alternative; boundary="%s"\n' "$boundary"
+		printf 'X-SMS-ID: %s\n' "$id"
+		printf 'X-SMS-From: %s\n' "$from_num"
+		printf 'X-SMS-To: %s\n' "$to_num"
+		printf '\n'
+		printf -- '--%s\n' "$boundary"
+		printf 'Content-Type: text/plain; charset=UTF-8\n'
+		printf 'Content-Transfer-Encoding: 8bit\n'
+		printf '\n'
+		printf '%s\n' "$text"
+		printf '\n'
+		[ -n "$plain_otp" ] && printf '%s' "$plain_otp"
+		printf '发件号码: %s\n' "$from_num"
+		printf '收件号码: %s\n' "$to_num"
+		printf '接收时间: %s 北京时间\n' "$recv_human"
+		printf '\n'
+		printf '设备: %s | 卡槽: %s | 编号: %s\n' "$device" "$(sim_label "$slot")" "$id"
+		printf '\n'
+		printf -- '--%s\n' "$boundary"
+		printf 'Content-Type: text/html; charset=UTF-8\n'
+		printf 'Content-Transfer-Encoding: 8bit\n'
+		printf '\n'
+		printf '%s\n' '<!DOCTYPE html><html><body style="margin:0;padding:20px;background:#ffffff;">'
+		printf '%s\n' '<div style="max-width:560px;margin:0 auto;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;color:#222222;">'
+		printf '%s\n' '<div style="background:#f4f5f7;border-radius:12px;padding:20px 22px;">'
+		printf '<div style="font-size:18px;line-height:1.7;white-space:pre-wrap;">%s</div>\n' "$(html_escape "$text")"
+		if [ -n "$otp" ]; then
+			printf '%s\n' '<div style="margin-top:16px;border-top:1px dashed #d0d5dd;padding-top:12px;">'
+			printf '%s\n' '<div style="font-size:11px;line-height:1.4;color:#98a2b3;">提取的验证码：</div>'
+			printf '<div style="margin-top:6px;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:4px;color:#111111;">%s</div>\n' "$(html_escape "$otp")"
+			printf '%s\n' '</div>'
+		fi
+		printf '%s\n' '</div>'
+		printf '%s\n' '<div style="margin-top:18px;font-size:14px;line-height:1.8;color:#333333;">'
+		printf '<div>发件号码：%s</div>\n' "$(html_escape "$from_num")"
+		printf '<div>收件号码：%s</div>\n' "$(html_escape "$to_num")"
+		printf '<div>接收时间：%s 北京时间</div>\n' "$(html_escape "$recv_human")"
+		printf '%s\n' '</div>'
+		printf '<div style="margin-top:22px;font-size:12px;line-height:1.6;color:#c0c4cc;">设备: %s | 卡槽: %s | 编号: %s</div>\n' \
+			"$(html_escape "$device")" "$(html_escape "$(sim_label "$slot")")" "$(html_escape "$id")"
+		printf '%s\n' '</div></body></html>'
+		printf '\n'
+		printf -- '--%s--\n' "$boundary"
+	} | sendmail -f "$from_addr" -- "$to_addr"
 }
 
 already_seen() {
@@ -279,17 +424,14 @@ build_and_send() {
 	from_num=$(msg_field "$file" from)
 	scts=$(msg_field "$file" scts)
 	received=$(msg_field "$file" received)
-	coding=$(msg_field "$file" coding)
-	status=$(msg_field "$file" status)
-	incomplete=$(msg_field "$file" incomplete)
 	text=$(msg_body "$file")
 	to_num=$(msisdn)
 	title=$(sms_title "$text")
-	[ -n "$title" ] || title="短信"
 	[ -n "$from_num" ] || from_num="未知"
-	[ -n "$scts" ] || scts="未知"
 	if [ -n "$received" ]; then
-		recv_human=$(date -d "@$received" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -D %s -d "$received" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "$received")
+		recv_human=$(beijing_from_unix "$received")
+	elif [ -n "$scts" ]; then
+		recv_human=$scts
 	else
 		recv_human="未知"
 	fi
@@ -299,36 +441,10 @@ build_and_send() {
 	[ -n "$from_addr" ] && [ -n "$to_addr" ] || return 1
 	device=$(cat /proc/sys/kernel/hostname 2>/dev/null || echo unknown)
 	slot=$(cat /run/mu300/sim-slot 2>/dev/null || echo 0)
-	subject="[短信] ${title} | ${from_num} → ${to_num} | ${scts}"
-
-	{
-		printf 'From: %s <%s>\n' "$(rfc2047 "短信转发")" "$from_addr"
-		printf 'To: %s\n' "$to_addr"
-		printf 'Subject: %s\n' "$(rfc2047 "$subject")"
-		printf 'Date: %s\n' "$(date -R 2>/dev/null || date '+%a, %d %b %Y %H:%M:%S %z')"
-		printf 'Message-ID: <%s>\n' "$msgid"
-		printf 'MIME-Version: 1.0\n'
-		printf 'Content-Type: text/plain; charset=UTF-8\n'
-		printf 'Content-Transfer-Encoding: 8bit\n'
-		printf 'X-SMS-ID: %s\n' "$id"
-		printf 'X-SMS-From: %s\n' "$from_num"
-		printf 'X-SMS-To: %s\n' "$to_num"
-		printf '\n'
-		printf '标题: %s\n' "$title"
-		printf '发件号码: %s\n' "$from_num"
-		printf '收件手机号: %s\n' "$to_num"
-		printf '短信时间: %s\n' "$scts"
-		printf '设备收到时间: %s\n' "$recv_human"
-		printf '设备: %s\n' "$device"
-		printf 'SIM 卡槽: %s\n' "$slot"
-		printf '短信编号: %s\n' "$id"
-		printf '编码: %s\n' "${coding:-未知}"
-		printf '状态: %s\n' "${status:-未知}"
-		[ -n "$incomplete" ] && printf '完整性: %s\n' "$incomplete"
-		printf '\n'
-		printf '完整内容:\n'
-		printf '%s\n' "$text"
-	} | sendmail -f "$from_addr" -- "$to_addr"
+	otp=$(extract_otp "$text")
+	subject=$(build_subject "$title" "$from_num" "$to_num" "$otp")
+	emit_mail "$from_addr" "$to_addr" "$msgid" "$subject" "$text" "$otp" \
+		"$from_num" "$to_num" "$recv_human" "$device" "$slot" "$id"
 }
 
 finish_delivery() {
@@ -463,36 +579,19 @@ send_test() {
 	to_addr=$(conf_get to)
 	[ -n "$from_addr" ] && [ -n "$to_addr" ] || { echo "from/to is not configured" >&2; return 1; }
 	to_num=$(msisdn)
-	now=$(date '+%Y-%m-%d %H:%M:%S')
 	stamp=$(date +%s)
+	now=$(beijing_from_unix "$stamp")
 	msgid="sms-test-${stamp}@${from_addr#*@}"
 	if ! /usr/share/sms-mail/l2tp-bind.sh >/dev/null; then
 		echo "sending IP or PTR unavailable" >&2
 		return 1
 	fi
-	subject="[短信] 转发测试 | 10000 → ${to_num} | ${now}"
-	{
-		printf 'From: %s <%s>\n' "$(rfc2047 "短信转发")" "$from_addr"
-		printf 'To: %s\n' "$to_addr"
-		printf 'Subject: %s\n' "$(rfc2047 "$subject")"
-		printf 'Date: %s\n' "$(date -R 2>/dev/null || date '+%a, %d %b %Y %H:%M:%S %z')"
-		printf 'Message-ID: <%s>\n' "$msgid"
-		printf 'MIME-Version: 1.0\n'
-		printf 'Content-Type: text/plain; charset=UTF-8\n'
-		printf 'Content-Transfer-Encoding: 8bit\n'
-		printf '\n'
-		printf '标题: 转发测试\n'
-		printf '发件号码: 10000\n'
-		printf '收件手机号: %s\n' "$to_num"
-		printf '短信时间: %s\n' "$now"
-		printf '设备收到时间: %s\n' "$now"
-		printf '设备: %s\n' "$(cat /proc/sys/kernel/hostname)"
-		printf 'SIM 卡槽: %s\n' "$(cat /run/mu300/sim-slot 2>/dev/null || echo 0)"
-		printf '短信编号: test\n'
-		printf '\n'
-		printf '完整内容:\n'
-		printf '这是一封短信转发测试邮件，用来确认本机 SMTP 和字段是否完整。\n'
-	} | sendmail -f "$from_addr" -- "$to_addr" || return 1
+	text="这是一封短信转发测试邮件，用来确认 HTML 排版和字段是否完整。验证码为123456。"
+	otp=$(extract_otp "$text")
+	subject=$(build_subject "转发测试" "10000" "$to_num" "$otp")
+	emit_mail "$from_addr" "$to_addr" "$msgid" "$subject" "$text" "$otp" \
+		"10000" "$to_num" "$now" "$(cat /proc/sys/kernel/hostname)" \
+		"$(cat /run/mu300/sim-slot 2>/dev/null || echo 0)" "test" || return 1
 	qid=$(wait_qid "$msgid") || { echo "Postfix did not accept the test message" >&2; return 1; }
 	result=$(wait_delivery "$qid")
 	detail=$(smtp_detail "$qid")

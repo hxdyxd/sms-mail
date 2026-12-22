@@ -33,7 +33,7 @@ Create a DKIM key on the device and publish the matching DNS records. Do not com
 
 ## Behaviour
 
-- Incoming SMS is queued, then sent with title, sender number, recipient number, timestamps, and full text.
+- Incoming SMS is queued, then sent as HTML mail with the message body, sender, recipient, Beijing receive time, and a short debug footer.
 - A message is marked done only after the remote MX accepts it.
 - HELO always follows the PTR currently published for the sending IP.
 - If the sending IP has no matching PTR, delivery is deferred.
