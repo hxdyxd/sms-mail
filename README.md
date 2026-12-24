@@ -41,3 +41,7 @@ Create a DKIM key on the device and publish the matching DNS records. Do not com
 ## LuCI
 
 After install, open **Modem → SMS Mail**.
+
+## License
+
+This project is licensed under the MIT + NO CLAUDE License (MITNC-1.0). See [LICENSE](LICENSE).
